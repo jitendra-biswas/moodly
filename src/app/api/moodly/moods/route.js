@@ -13,23 +13,29 @@ export async function POST(request) {
   if (parsed.response) return parsed.response;
 
   try {
-    const { entry_date, ...values } = parsed.data;
-    const mood = await getPrismaClient().moodEntry.upsert({
-      where: {
-        userId_entryDate: {
-          userId: auth.user.id,
-          entryDate: new Date(`${entry_date}T00:00:00.000Z`),
-        },
-      },
-      create: {
-        ...values,
-        user: { connect: { id: auth.user.id } },
-        entryDate: new Date(`${entry_date}T00:00:00.000Z`),
-      },
-      update: values,
-    });
+    const prisma = getPrismaClient();
+    const { id, entry_date, ...values } = parsed.data;
+    const entryDate = new Date(`${entry_date}T00:00:00.000Z`);
 
-    return Response.json({ mood: serializeMoodEntry(mood) });
+    let mood;
+    if (id) {
+      const updated = await prisma.moodEntry.updateMany({
+        where: { id, userId: auth.user.id },
+        data: { ...values, entryDate },
+      });
+      if (!updated.count) return jsonError("That mood check-in could not be found.", 404);
+      mood = await prisma.moodEntry.findFirst({ where: { id, userId: auth.user.id } });
+    } else {
+      mood = await prisma.moodEntry.create({
+        data: {
+          ...values,
+          user: { connect: { id: auth.user.id } },
+          entryDate,
+        },
+      });
+    }
+
+    return Response.json({ mood: serializeMoodEntry(mood) }, { status: id ? 200 : 201 });
   } catch (error) {
     logServerError("Unable to save Moodly mood", error);
     return jsonError("Your mood wasn’t saved. Please try again.", 500);

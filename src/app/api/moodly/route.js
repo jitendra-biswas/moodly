@@ -9,15 +9,19 @@ export async function GET() {
 
   try {
     const prisma = getPrismaClient();
-    const [existingProfile, moods, journals] = await Promise.all([
+    const [user, existingProfile, moods, journals] = await Promise.all([
+      prisma.user.findUnique({
+        where: { id: auth.user.id },
+        select: { email: true, role: true, emailVerifiedAt: true },
+      }),
       prisma.profile.findUnique({ where: { id: auth.user.id } }),
       prisma.moodEntry.findMany({
         where: { userId: auth.user.id },
-        orderBy: { entryDate: "desc" },
+        orderBy: [{ entryDate: "desc" }, { createdAt: "desc" }],
       }),
       prisma.journalEntry.findMany({
         where: { userId: auth.user.id },
-        orderBy: { createdAt: "desc" },
+        orderBy: [{ isPinned: "desc" }, { createdAt: "desc" }],
       }),
     ]);
 
@@ -30,7 +34,7 @@ export async function GET() {
     });
 
     return Response.json({
-      profile: serializeProfile(profile),
+      profile: serializeProfile(profile, user),
       moods: moods.map(serializeMoodEntry),
       journals: journals.map(serializeJournalEntry),
     });

@@ -29,6 +29,8 @@ export async function POST(request) {
         moodEntryId,
         title: parsed.data.title,
         content: parsed.data.content,
+        tags: [...new Set(parsed.data.tags || [])],
+        isPinned: Boolean(parsed.data.is_pinned),
       },
     });
 

@@ -8,24 +8,30 @@ datasource db {
 }
 
 model User {
-  id             String         @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  email          String         @unique(map: "users_email_key")
-  passwordHash   String         @map("password_hash") @db.Text
-  createdAt      DateTime       @default(now()) @map("created_at") @db.Timestamptz(6)
-  profile        Profile?
-  moodEntries    MoodEntry[]
-  journalEntries JournalEntry[]
+  id              String         @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  email           String         @unique(map: "users_email_key")
+  passwordHash    String         @map("password_hash") @db.Text
+  role            String         @default("user")
+  emailVerifiedAt DateTime?      @map("email_verified_at") @db.Timestamptz(6)
+  createdAt       DateTime       @default(now()) @map("created_at") @db.Timestamptz(6)
+  profile         Profile?
+  moodEntries     MoodEntry[]
+  journalEntries  JournalEntry[]
+  authTokens      AuthToken[]
 
   @@map("users")
 }
 
 model Profile {
-  id        String   @id @db.Uuid
-  fullName  String   @default("") @map("full_name")
-  email     String   @default("")
-  avatarUrl String?  @map("avatar_url")
-  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
-  user      User     @relation(fields: [id], references: [id], onDelete: Cascade)
+  id              String   @id @db.Uuid
+  fullName        String   @default("") @map("full_name")
+  email           String   @default("")
+  avatarUrl       String?  @map("avatar_url")
+  reminderEnabled Boolean  @default(false) @map("reminder_enabled")
+  reminderTime    String   @default("20:00") @map("reminder_time")
+  reminderChannel String   @default("push") @map("reminder_channel")
+  createdAt       DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  user            User     @relation(fields: [id], references: [id], onDelete: Cascade)
 
   @@map("profiles")
 }
@@ -37,14 +43,15 @@ model MoodEntry {
   intensity  Int      @db.SmallInt
   emotions   String[] @default([])
   reflection String   @default("")
+  label      String   @default("")
   entryDate  DateTime @map("entry_date") @db.Date
   createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt  DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
   user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
 
-  @@unique([userId, entryDate], map: "mood_entries_one_per_day")
   @@unique([userId, id], map: "mood_entries_owner_id_unique")
   @@index([userId, entryDate(sort: Desc)], map: "mood_entries_user_date_idx")
+  @@index([userId, createdAt(sort: Desc)], map: "mood_entries_user_created_idx")
   @@map("mood_entries")
 }
 
@@ -54,6 +61,8 @@ model JournalEntry {
   moodEntryId String?  @map("mood_entry_id") @db.Uuid
   title       String
   content     String
+  tags        String[] @default([])
+  isPinned    Boolean  @default(false) @map("is_pinned")
   createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt   DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
   user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
@@ -61,4 +70,18 @@ model JournalEntry {
   @@index([userId, createdAt(sort: Desc)], map: "journal_entries_user_created_idx")
   @@index([moodEntryId], map: "journal_entries_mood_idx")
   @@map("journal_entries")
+}
+
+model AuthToken {
+  id         String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  userId     String    @map("user_id") @db.Uuid
+  type       String
+  tokenHash  String    @unique(map: "auth_tokens_hash_key") @map("token_hash")
+  expiresAt  DateTime  @map("expires_at") @db.Timestamptz(6)
+  consumedAt DateTime? @map("consumed_at") @db.Timestamptz(6)
+  createdAt  DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  user       User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, type], map: "auth_tokens_user_type_idx")
+  @@map("auth_tokens")
 }

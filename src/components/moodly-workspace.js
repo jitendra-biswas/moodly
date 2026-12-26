@@ -5,16 +5,17 @@ import Link from "next/link";
 import Image from "next/image";
 import { usePathname, useRouter } from "next/navigation";
 import {
-  ArrowLeft, ArrowRight, BarChart3, BookHeart, CalendarDays, Check,
-  ChevronLeft, ChevronRight, CircleHelp, Heart, Home, LogOut, MoonStar,
-  Pencil, Plus, Search, Settings, Sparkles, Trash2, TrendingUp, X,
+  ArrowLeft, ArrowRight, BarChart3, Bell, BookHeart, CalendarDays, Check,
+  ChevronLeft, ChevronRight, CircleHelp, Download, Eye, EyeOff, Flame, Gamepad2, Heart, Home, LogOut, MoonStar,
+  Pencil, Pin, Plus, Search, Settings, Sparkles, Trash2, TrendingUp, X,
 } from "lucide-react";
+import GamesView from "@/components/calm-games";
 import {
   Bar, BarChart, CartesianGrid, Cell, Line, LineChart, Pie, PieChart,
   ResponsiveContainer, Tooltip, XAxis, YAxis,
 } from "recharts";
 import {
-  EMOTIONS, getMood, localDateKey, MOODS, QUOTES, REFLECTION_PROMPTS,
+  CHECK_IN_LABELS, EMOTIONS, calculateStreaks, getMood, localDateKey, MOODS, QUOTES, REFLECTION_PROMPTS,
   formatDate, greetingForHour,
 } from "@/lib/moodly";
 import { getSession, signIn as authSignIn, signOut as authSignOut } from "next-auth/react";
@@ -28,10 +29,11 @@ const NAV_ITEMS = [
   { href: "/journal", label: "My journal", icon: BookHeart, key: "journal" },
   { href: "/calendar", label: "Mood calendar", icon: CalendarDays, key: "calendar" },
   { href: "/insights", label: "My insights", icon: BarChart3, key: "insights" },
+  { href: "/games", label: "Calm games", icon: Gamepad2, key: "games" },
 ];
 const VIEW_LABELS = {
   dashboard: "My day", "check-in": "Mood check-in", journal: "My journal",
-  calendar: "Mood calendar", insights: "My insights", settings: "Settings",
+  calendar: "Mood calendar", insights: "My insights", games: "Calm games", admin: "Admin", settings: "Settings",
 };
 const INTENSITY_TEXT = ["Very gentle", "A little", "Somewhat", "Quite a bit", "A lot"];
 const CHART_COLORS = ["#f0c967", "#8dc39a", "#d994b2", "#a9b5e3", "#dfa37d", "#d98579"];
@@ -71,13 +73,15 @@ function getWeekEntries(entries) {
   });
 }
 
-function EmptyState({ emoji = "🌱", title, detail, action, href }) {
+function EmptyState({ emoji = "🌱", title, detail, action, href, onAction }) {
   return (
     <div className="empty-state">
       <div className="empty-state-emoji" aria-hidden="true">{emoji}</div>
       <h3>{title}</h3>
       <p>{detail}</p>
-      {action && <Link className="button button-small" href={href}>{action}<ArrowRight size={13} /></Link>}
+      {action && (onAction
+        ? <button type="button" className="button button-small" onClick={onAction}>{action}<ArrowRight size={13} /></button>
+        : <Link className="button button-small" href={href}>{action}<ArrowRight size={13} /></Link>)}
     </div>
   );
 }
@@ -136,9 +140,9 @@ function AppNavigation({ view, fullName, email, avatarUrl, onSignOut, darkMode }
         <div className="profile-chip"><ProfileAvatar name={fullName} avatarUrl={avatarUrl} size={31} />{fullName || "A little space for you"}</div>
       </header>
       <nav className="mobile-bottom-nav" aria-label="Main navigation">
-        {NAV_ITEMS.filter((item) => ["dashboard", "check-in", "journal", "calendar", "insights"].includes(item.key)).map(({ href, label, icon: Icon, key }) => (
+        {NAV_ITEMS.filter((item) => ["dashboard", "check-in", "journal", "calendar", "insights", "games"].includes(item.key)).map(({ href, label, icon: Icon, key }) => (
           <Link href={href} className={active(key) ? "active" : ""} key={key} aria-label={label}>
-            <Icon strokeWidth={1.8} /><span>{key === "dashboard" ? "Today" : key === "check-in" ? "Check in" : key === "journal" ? "Journal" : key === "calendar" ? "Calendar" : "Insights"}</span>
+            <Icon strokeWidth={1.8} /><span>{key === "dashboard" ? "Today" : key === "check-in" ? "Check in" : key === "journal" ? "Journal" : key === "calendar" ? "Calendar" : key === "insights" ? "Insights" : "Games"}</span>
           </Link>
         ))}
       </nav>
@@ -202,7 +206,10 @@ export default function MoodlyWorkspace({ view }) {
   const fullName = profile?.full_name || user?.name || "";
   const todaysMood = moods.find((entry) => entry.entry_date === todayKey);
   const sortedJournals = useMemo(
-    () => [...journals].sort((a, b) => new Date(b.created_at) - new Date(a.created_at)),
+    () => [...journals].sort((a, b) => {
+      if (Boolean(a.is_pinned) !== Boolean(b.is_pinned)) return a.is_pinned ? -1 : 1;
+      return new Date(b.created_at) - new Date(a.created_at);
+    }),
     [journals],
   );
 
@@ -257,6 +264,29 @@ export default function MoodlyWorkspace({ view }) {
   }, [darkMode]);
 
   useEffect(() => {
+    if (!useRemote || !profile?.reminder_enabled || !profile?.reminder_time) return;
+    if (profile.reminder_channel === "email") return;
+    if (typeof window === "undefined" || !("Notification" in window)) return;
+
+    const timer = window.setInterval(() => {
+      const now = new Date();
+      const hhmm = `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`;
+      const today = localDateKey(now);
+      const sentKey = `moodly-reminder-sent-${today}`;
+      if (hhmm !== profile.reminder_time) return;
+      if (window.localStorage.getItem(sentKey)) return;
+      if (moods.some((entry) => entry.entry_date === today)) return;
+      if (Notification.permission === "granted") {
+        new Notification("Gentle Moodly check-in", {
+          body: "Whenever you have a moment, notice how you’re feeling today. 🌙",
+        });
+        window.localStorage.setItem(sentKey, "1");
+      }
+    }, 30 * 1000);
+    return () => window.clearInterval(timer);
+  }, [useRemote, profile?.reminder_enabled, profile?.reminder_time, profile?.reminder_channel, moods]);
+
+  useEffect(() => {
     if (!loading && (!remoteConfigured || !user) && !["sign-in", "sign-up"].includes(view)) {
       router.replace(`/sign-in?next=${encodeURIComponent(pathname || "/dashboard")}`);
     }
@@ -269,7 +299,6 @@ export default function MoodlyWorkspace({ view }) {
 
   async function saveMoodEntry(values) {
     const entryDate = localDateKey();
-    const existing = moods.find((entry) => entry.entry_date === entryDate);
     if (!useRemote) {
       showMessage("Sign in to save your check-in.");
       return false;
@@ -284,28 +313,30 @@ export default function MoodlyWorkspace({ view }) {
           intensity: values.intensity,
           emotions: values.emotions,
           reflection: values.reflection.trim(),
+          label: (values.label || "").trim(),
           entry_date: entryDate,
         },
       });
       savedMood = result.mood;
-      setMoods((items) => [savedMood, ...items.filter((entry) => entry.entry_date !== entryDate)]);
+      setMoods((items) => [savedMood, ...items.filter((entry) => entry.id !== savedMood.id)]);
     } catch (error) {
       showMessage(`Your mood wasn’t saved: ${error.message}`);
       return false;
     }
 
     if (values.journalContent.trim()) {
-      const priorJournal = journals.find((entry) => entry.mood_entry_id === savedMood.id);
       const journalPayload = {
         mood_entry_id: savedMood.id,
         title: values.journalTitle.trim() || `A note for ${formatDate(entryDate)}`,
         content: values.journalContent.trim(),
+        tags: [],
+        is_pinned: false,
       };
       try {
-        const result = await requestMoodlyApi(
-          priorJournal ? `/api/moodly/journals/${encodeURIComponent(priorJournal.id)}` : "/api/moodly/journals",
-          { method: priorJournal ? "PATCH" : "POST", body: journalPayload },
-        );
+        const result = await requestMoodlyApi("/api/moodly/journals", {
+          method: "POST",
+          body: journalPayload,
+        });
         setJournals((items) => [result.journal, ...items.filter((entry) => entry.id !== result.journal.id)]);
       } catch (error) {
         showMessage(`Your mood was saved, but the journal note wasn’t: ${error.message}`);
@@ -313,7 +344,7 @@ export default function MoodlyWorkspace({ view }) {
       }
     }
 
-    showMessage(existing ? "Today’s check-in has been updated." : "Your feelings have a place here. 💜", "success");
+    showMessage("Your check-in has been saved. 💜", "success");
     return true;
   }
 
@@ -323,10 +354,19 @@ export default function MoodlyWorkspace({ view }) {
       return false;
     }
     const existing = journals.find((entry) => entry.id === entryId);
+    const parsedTags = Array.isArray(values.tags)
+      ? values.tags
+      : String(values.tags || "")
+        .split(",")
+        .map((tag) => tag.trim().toLowerCase())
+        .filter(Boolean)
+        .slice(0, 10);
     const payload = {
       mood_entry_id: values.mood_entry_id || null,
       title: values.title.trim(),
       content: values.content.trim(),
+      tags: [...new Set(parsedTags)],
+      is_pinned: Boolean(values.is_pinned),
     };
     try {
       const result = await requestMoodlyApi(
@@ -341,6 +381,25 @@ export default function MoodlyWorkspace({ view }) {
 
     showMessage(existing ? "Your journal entry was updated." : "Your thoughts are safely tucked away.", "success");
     return true;
+  }
+
+  async function togglePinJournal(entry) {
+    if (!useRemote) return;
+    try {
+      const result = await requestMoodlyApi(`/api/moodly/journals/${encodeURIComponent(entry.id)}`, {
+        method: "PATCH",
+        body: {
+          mood_entry_id: entry.mood_entry_id || null,
+          title: entry.title,
+          content: entry.content,
+          tags: entry.tags || [],
+          is_pinned: !entry.is_pinned,
+        },
+      });
+      setJournals((items) => [result.journal, ...items.filter((item) => item.id !== result.journal.id)]);
+    } catch (error) {
+      showMessage(`Could not update pin: ${error.message}`);
+    }
   }
 
   async function deleteJournalEntry(entry) {
@@ -377,9 +436,13 @@ export default function MoodlyWorkspace({ view }) {
       }
     }
     try {
+      const body = { full_name: values.full_name.trim(), avatar_url: avatarUrl || null };
+      if (values.reminder_enabled !== undefined) body.reminder_enabled = Boolean(values.reminder_enabled);
+      if (values.reminder_time !== undefined) body.reminder_time = values.reminder_time;
+      if (values.reminder_channel !== undefined) body.reminder_channel = values.reminder_channel;
       const result = await requestMoodlyApi("/api/moodly/profile", {
         method: "PUT",
-        body: { full_name: values.full_name.trim(), avatar_url: avatarUrl || null },
+        body,
       });
       setProfile(result.profile);
     } catch (error) {
@@ -389,6 +452,23 @@ export default function MoodlyWorkspace({ view }) {
 
     showMessage("Your profile has been saved.", "success");
     return true;
+  }
+
+  async function deleteAccount() {
+    if (!useRemote) return false;
+    try {
+      await requestMoodlyApi("/api/moodly/account", { method: "DELETE" });
+      await authSignOut({ redirect: false });
+      setUser(null);
+      setProfile(null);
+      setMoods([]);
+      setJournals([]);
+      router.replace("/sign-in");
+      return true;
+    } catch (error) {
+      showMessage(`Your account couldn’t be deleted: ${error.message}`);
+      return false;
+    }
   }
 
   async function signOut() {
@@ -503,8 +583,11 @@ export default function MoodlyWorkspace({ view }) {
     const mostCommon = getMostFrequentMood(weeklyEntries);
     const quote = QUOTES[dayIndex % QUOTES.length];
     const prompt = REFLECTION_PROMPTS[dayIndex % REFLECTION_PROMPTS.length];
-    const todayEntry = moods.find((entry) => entry.entry_date === localDateKey());
+    const todayKeyValue = localDateKey();
+    const todayEntries = moods.filter((entry) => entry.entry_date === todayKeyValue);
+    const todayEntry = todayEntries[0];
     const todayMood = todayEntry && getMood(todayEntry.mood);
+    const streaks = calculateStreaks(moods);
 
     function chooseMood(moodId) {
       try {
@@ -528,7 +611,12 @@ export default function MoodlyWorkspace({ view }) {
                 <div className="eyebrow"><span className="eyebrow-dot" /> Today’s little check-in</div>
                 <h2>{todayMood ? `You’re feeling ${todayMood.label.toLowerCase()}` : "How are you feeling today?"}</h2>
                 <p>{todayMood ? "Thanks for making a little space for yourself." : "There’s no right answer. Just notice what’s here."}</p>
-                <Link className="button button-small" href="/check-in">{todayMood ? "Update today’s check-in" : "Check in now"}<ArrowRight size={13} /></Link>
+                <Link className="button button-small" href="/check-in">{todayMood ? "Add another check-in" : "Check in now"}<ArrowRight size={13} /></Link>
+                {todayEntries.length > 0 && (
+                  <small style={{ display: "block", marginTop: 10, color: "var(--muted)", fontSize: 10 }}>
+                    {todayEntries.length} {todayEntries.length === 1 ? "check-in" : "check-ins"} logged today
+                  </small>
+                )}
               </div>
               <span className="mood-hero-emoji" aria-hidden="true">{todayMood?.emoji || "🌤️"}</span>
             </section>
@@ -594,7 +682,12 @@ export default function MoodlyWorkspace({ view }) {
 
             <section className="card">
               <div className="card-title"><div><h2>This week</h2><p>Seven little opportunities to notice.</p></div><CalendarDays size={17} color="#aa91e5" /></div>
-              <div className="week-labels" style={{ marginTop: 17 }}>
+              <div className="streak-banner">
+                <Flame size={15} />
+                <strong>{streaks.current} {streaks.current === 1 ? "day" : "days"} streak</strong>
+                <span>Best: {streaks.longest}</span>
+              </div>
+              <div className="week-labels" style={{ marginTop: 14 }}>
                 {week.map((day) => <span key={day.date}><b>{day.emoji || "·"}</b>{day.day}</span>)}
               </div>
               <div style={{ marginTop: 17, color: "#8f8999", fontSize: 10 }}>
@@ -619,10 +712,17 @@ export default function MoodlyWorkspace({ view }) {
 
   function CheckInView({ existing, onSaveMood, onMessage }) {
     const [step, setStep] = useState(0);
-    const [selectedMood, setSelectedMood] = useState(existing?.mood || "");
-    const [intensity, setIntensity] = useState(existing?.intensity || 3);
-    const [emotions, setEmotions] = useState(existing?.emotions || []);
-    const [reflection, setReflection] = useState(existing?.reflection || "");
+    const [selectedMood, setSelectedMood] = useState("");
+    const [label, setLabel] = useState(() => {
+      const hour = new Date().getHours();
+      if (hour < 12) return "Morning";
+      if (hour < 17) return "Afternoon";
+      if (hour < 21) return "Evening";
+      return "Night";
+    });
+    const [intensity, setIntensity] = useState(3);
+    const [emotions, setEmotions] = useState([]);
+    const [reflection, setReflection] = useState("");
     const [journalTitle, setJournalTitle] = useState("");
     const [journalContent, setJournalContent] = useState("");
     const [saving, setSaving] = useState(false);
@@ -631,12 +731,12 @@ export default function MoodlyWorkspace({ view }) {
     useEffect(() => {
       try {
         const draft = JSON.parse(window.sessionStorage.getItem("moodly-checkin-draft") || "null");
-        if (draft?.mood && !existing) setSelectedMood(draft.mood);
+        if (draft?.mood) setSelectedMood(draft.mood);
         window.sessionStorage.removeItem("moodly-checkin-draft");
       } catch {
         onMessage("We couldn’t restore a draft selection. You can choose your mood below.");
       }
-    }, [existing, onMessage]);
+    }, [onMessage]);
 
     function toggleEmotion(emotion) {
       setEmotions((current) => current.includes(emotion) ? current.filter((value) => value !== emotion) : [...current, emotion]);
@@ -649,7 +749,7 @@ export default function MoodlyWorkspace({ view }) {
         return;
       }
       setSaving(true);
-      const saved = await onSaveMood({ mood: selectedMood, intensity, emotions, reflection, journalTitle, journalContent });
+      const saved = await onSaveMood({ mood: selectedMood, intensity, emotions, reflection, label, journalTitle, journalContent });
       setSaving(false);
       if (saved) setComplete(true);
     }
@@ -672,7 +772,14 @@ export default function MoodlyWorkspace({ view }) {
             <div className="checkin-step">
               <div className="eyebrow">Step {step + 1} of 5 · {stepTitles[step]}</div>
               {step === 0 && <>
-                <h2>How are you feeling right now?</h2><p>Pick the feeling that feels closest. It doesn’t have to be perfect.</p>
+                <h2>How are you feeling right now?</h2><p>Pick the feeling that feels closest. You can check in as many times a day as you like.</p>
+                <div className="tag-list" style={{ marginBottom: 16 }}>
+                  {CHECK_IN_LABELS.map((option) => (
+                    <button type="button" className={`tag${label === option ? " selected" : ""}`} key={option} onClick={() => setLabel(option)} aria-pressed={label === option}>
+                      {option}
+                    </button>
+                  ))}
+                </div>
                 <div className="mood-grid">{MOODS.map((mood) => <button key={mood.id} className={`mood-tile${selectedMood === mood.id ? " selected" : ""}`} onClick={() => setSelectedMood(mood.id)} aria-pressed={selectedMood === mood.id}><span>{mood.emoji}</span><div><strong>{mood.label}</strong><small>{selectedMood === mood.id ? "That feels right" : "Choose this feeling"}</small></div></button>)}</div>
               </>}
               {step === 1 && <>
@@ -704,7 +811,7 @@ export default function MoodlyWorkspace({ view }) {
             <div className={`step-footer${step === 0 ? " step-footer-end" : ""}`}>
               {step > 0 && <button className="button button-secondary button-small" onClick={() => setStep((value) => value - 1)}><ArrowLeft size={13} />Back</button>}
               {step < 4 ? <button className="button button-small" onClick={() => step === 0 && !selectedMood ? onMessage("Choose the mood that feels closest to continue.") : setStep((value) => value + 1)}>Continue <ArrowRight size={13} /></button>
-                : <button className="button button-small" disabled={saving} onClick={handleSave}>{saving ? "Saving…" : existing ? "Update today’s check-in" : "Save my check-in"}<Heart size={13} /></button>}
+                : <button className="button button-small" disabled={saving} onClick={handleSave}>{saving ? "Saving…" : existing ? "Add check-in" : "Save my check-in"}<Heart size={13} /></button>}
             </div>
           </>}
         </section>
@@ -712,17 +819,30 @@ export default function MoodlyWorkspace({ view }) {
     );
   }
 
-  function JournalView({ journals, moods, onSave, onDelete, onMessage }) {
+  function JournalView({ journals, moods, onSave, onDelete, onTogglePin, onMessage }) {
     const [query, setQuery] = useState("");
     const [filterMood, setFilterMood] = useState("all");
+    const [filterTag, setFilterTag] = useState("all");
+    const [onlyPinned, setOnlyPinned] = useState(false);
     const [editing, setEditing] = useState(null);
     const [saving, setSaving] = useState(false);
+    const allTags = [...new Set(journals.flatMap((entry) => entry.tags || []))].sort();
     const filtered = journals.filter((entry) => {
       const attachedMood = moods.find((mood) => mood.id === entry.mood_entry_id);
-      const matchesText = `${entry.title} ${entry.content}`.toLowerCase().includes(query.trim().toLowerCase());
+      const matchesText = `${entry.title} ${entry.content} ${(entry.tags || []).join(" ")}`.toLowerCase().includes(query.trim().toLowerCase());
       const matchesMood = filterMood === "all" || attachedMood?.mood === filterMood;
-      return matchesText && matchesMood;
+      const matchesTag = filterTag === "all" || (entry.tags || []).includes(filterTag);
+      const matchesPin = !onlyPinned || Boolean(entry.is_pinned);
+      return matchesText && matchesMood && matchesTag && matchesPin;
     });
+
+    function openNewEntry(promptText = "") {
+      setEditing({ title: promptText, content: "", mood_entry_id: "", tagsText: "", is_pinned: false });
+    }
+
+    function openEditEntry(entry) {
+      setEditing({ ...entry, tagsText: (entry.tags || []).join(", ") });
+    }
 
     async function submitEntry(event) {
       event.preventDefault();
@@ -738,6 +858,8 @@ export default function MoodlyWorkspace({ view }) {
         title,
         content,
         mood_entry_id: String(formData.get("mood_entry_id") || "") || null,
+        tags: String(formData.get("tags") || ""),
+        is_pinned: formData.get("is_pinned") === "on",
       }, editing?.id);
       setSaving(false);
       if (saved) setEditing(null);
@@ -747,7 +869,7 @@ export default function MoodlyWorkspace({ view }) {
       <>
         <div className="page-heading row-between">
           <div><h1>Your journal</h1><p>A place for the moments, thoughts, and feelings you want to keep.</p></div>
-          <button className="button button-small" onClick={() => setEditing({ title: "", content: "", mood_entry_id: "" })}><Plus size={14} />New entry</button>
+          <button className="button button-small" onClick={() => openNewEntry()}><Plus size={14} />New entry</button>
         </div>
         <div className="journal-toolbar">
           <div className="search-wrap"><Search size={16} /><input className="search-input" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search your journal…" aria-label="Search journal entries" /></div>
@@ -755,34 +877,68 @@ export default function MoodlyWorkspace({ view }) {
             <option value="all">All moods</option>
             {MOODS.map((mood) => <option value={mood.id} key={mood.id}>{mood.emoji} {mood.label}</option>)}
           </select>
+          {allTags.length > 0 && (
+            <select className="journal-filter" value={filterTag} onChange={(event) => setFilterTag(event.target.value)} aria-label="Filter by tag">
+              <option value="all">All tags</option>
+              {allTags.map((tag) => <option value={tag} key={tag}>#{tag}</option>)}
+            </select>
+          )}
+          <button type="button" className={`button button-small${onlyPinned ? "" : " button-secondary"}`} onClick={() => setOnlyPinned((value) => !value)} aria-pressed={onlyPinned}>
+            <Pin size={13} />Pinned
+          </button>
         </div>
         {filtered.length ? <div className="journal-cards">
           {filtered.map((entry) => {
             const attachedMood = moods.find((mood) => mood.id === entry.mood_entry_id);
             const mood = getMood(attachedMood?.mood);
-            return <article className="journal-card" key={entry.id}>
+            return <article className={`journal-card${entry.is_pinned ? " pinned" : ""}`} key={entry.id}>
               <div className="journal-card-head">
-                <div><h3>{entry.title}</h3><time>{new Date(entry.created_at).toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric", year: "numeric" })}</time></div>
+                <div>
+                  <h3>{entry.is_pinned && <Pin size={13} className="pin-indicator" aria-label="Pinned" />} {entry.title}</h3>
+                  <time>{new Date(entry.created_at).toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric", year: "numeric" })}</time>
+                </div>
                 <div className="journal-actions">
-                  <button className="icon-button" aria-label={`Edit ${entry.title}`} onClick={() => setEditing(entry)}><Pencil size={15} /></button>
+                  <button className={`icon-button${entry.is_pinned ? " active-pin" : ""}`} aria-label={entry.is_pinned ? `Unpin ${entry.title}` : `Pin ${entry.title}`} aria-pressed={Boolean(entry.is_pinned)} onClick={() => onTogglePin(entry)}><Pin size={15} /></button>
+                  <button className="icon-button" aria-label={`Edit ${entry.title}`} onClick={() => openEditEntry(entry)}><Pencil size={15} /></button>
                   <button className="icon-button" aria-label={`Delete ${entry.title}`} onClick={() => onDelete(entry)}><Trash2 size={15} /></button>
                 </div>
               </div>
               <p>{entry.content}</p>
+              {!!entry.tags?.length && (
+                <div className="tag-list" style={{ marginBottom: 12 }}>
+                  {entry.tags.map((tag) => (
+                    <button type="button" className="tag journal-tag-chip" key={tag} onClick={() => setFilterTag(tag)}>#{tag}</button>
+                  ))}
+                </div>
+              )}
               <div className="journal-card-foot">{mood ? <MoodBadge moodId={mood.id} /> : <span className="quote-author">A note for yourself</span>}<span className="quote-author">{entry.content.length} characters</span></div>
             </article>;
           })}
-        </div> : journals.length ? <section className="card"><EmptyState emoji="🔎" title="No notes found" detail="Try a different search or mood filter. Your entries are still right here." /></section>
-          : <section className="card"><EmptyState emoji="📖" title="Every story starts with a thought" detail="Your journal is a private place to gather the little things you want to remember." action="Write your first entry" href="/journal" /></section>}
+        </div> : journals.length ? <section className="card"><EmptyState emoji="🔎" title="No notes found" detail="Try a different search, tag, or mood filter. Your entries are still right here." /></section>
+          : <section className="card"><EmptyState emoji="📖" title="Every story starts with a thought" detail="Your journal is a private place to gather the little things you want to remember." action="Write your first entry" onAction={() => openNewEntry()} /></section>}
 
         {editing && <div className="modal-backdrop" onMouseDown={(event) => event.target === event.currentTarget && setEditing(null)}>
           <section className="modal-panel" role="dialog" aria-modal="true" aria-labelledby="journal-modal-title">
             <div className="row-between"><h2 id="journal-modal-title">{editing.id ? "Edit your entry" : "A new journal entry"}</h2><button className="icon-button" onClick={() => setEditing(null)} aria-label="Close dialog"><X size={18} /></button></div>
             <p>These words are yours. Take as much or as little space as you need.</p>
-            <form className="form-stack" onSubmit={submitEntry}>
+            {!editing.id && (
+              <div className="prompt-picker">
+                <span className="prompt-picker-label"><Sparkles size={12} /> Need a prompt?</span>
+                <div className="tag-list">
+                  {REFLECTION_PROMPTS.map((prompt) => (
+                    <button type="button" className={`tag${editing.title === prompt ? " selected" : ""}`} key={prompt} onClick={() => setEditing((current) => ({ ...current, title: prompt }))}>
+                      {prompt}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+            <form className="form-stack" key={`${editing.id || "new"}-${editing.title}`} onSubmit={submitEntry}>
               <div className="field"><label htmlFor="journal-title">Title</label><input id="journal-title" name="title" defaultValue={editing.title} placeholder="A small moment…" maxLength={90} required /></div>
               <div className="field"><label htmlFor="journal-content">Your thoughts</label><textarea id="journal-content" name="content" defaultValue={editing.content} placeholder="Start anywhere…" maxLength={5000} required /></div>
-              <div className="field"><label htmlFor="journal-mood">Mood, if you’d like to remember it</label><select id="journal-mood" name="mood_entry_id" defaultValue={editing.mood_entry_id || ""}><option value="">No mood attached</option>{moods.map((entry) => <option value={entry.id} key={entry.id}>{getMood(entry.mood)?.emoji} {formatDate(entry.entry_date, { month: "short", day: "numeric", year: "numeric" })} · {getMood(entry.mood)?.label}</option>)}</select></div>
+              <div className="field"><label htmlFor="journal-tags">Tags <span style={{ color: "#a19aaa", fontWeight: 400 }}>· comma-separated, optional</span></label><input id="journal-tags" name="tags" defaultValue={editing.tagsText || ""} placeholder="gratitude, work, rest" maxLength={200} /></div>
+              <div className="field"><label htmlFor="journal-mood">Mood, if you’d like to remember it</label><select id="journal-mood" name="mood_entry_id" defaultValue={editing.mood_entry_id || ""}><option value="">No mood attached</option>{moods.map((entry) => <option value={entry.id} key={entry.id}>{getMood(entry.mood)?.emoji} {formatDate(entry.entry_date, { month: "short", day: "numeric", year: "numeric" })}{entry.label ? ` (${entry.label})` : ""} · {getMood(entry.mood)?.label}</option>)}</select></div>
+              <label className="pin-checkbox"><input type="checkbox" name="is_pinned" defaultChecked={Boolean(editing.is_pinned)} /> <Pin size={13} /> Pin this entry as a favorite</label>
               <div className="step-footer"><button type="button" className="button button-secondary button-small" onClick={() => setEditing(null)}>Cancel</button><button type="submit" className="button button-small" disabled={saving}>{saving ? "Saving…" : "Save entry"}<Check size={14} /></button></div>
             </form>
           </section>
@@ -804,8 +960,10 @@ export default function MoodlyWorkspace({ view }) {
       const date = new Date(year, monthIndex, day);
       return { day: date.getDate(), date, inMonth: day > 0 && day <= daysInMonth, key: localDateKey(date) };
     });
-    const selectedMood = moods.find((entry) => entry.entry_date === selectedDate);
-    const selectedJournal = journals.filter((entry) => entry.mood_entry_id === selectedMood?.id);
+    const selectedMoods = moods.filter((entry) => entry.entry_date === selectedDate);
+    const selectedMood = selectedMoods[0];
+    const selectedMoodIds = new Set(selectedMoods.map((entry) => entry.id));
+    const selectedJournal = journals.filter((entry) => selectedMoodIds.has(entry.mood_entry_id));
     const monthEntries = moods.filter((entry) => entry.entry_date.startsWith(`${year}-${String(monthIndex + 1).padStart(2, "0")}-`));
     const mostCommon = getMostFrequentMood(monthEntries);
     const averageIntensity = monthEntries.length ? (monthEntries.reduce((sum, entry) => sum + Number(entry.intensity || 0), 0) / monthEntries.length).toFixed(1) : "—";
@@ -846,11 +1004,22 @@ export default function MoodlyWorkspace({ view }) {
           </div>
         </section>
         <section className="card" style={{ marginTop: 16 }}>
-          <div className="card-title"><div><h2>{formatDate(selectedDate, { weekday: "long", month: "long", day: "numeric" })}</h2><p>{selectedMood ? "A moment you made space for yourself." : "No check-in saved for this day."}</p></div>{selectedMood && <MoodBadge moodId={selectedMood.mood} />}</div>
-          {selectedMood ? <div style={{ marginTop: 18 }}>
-            <p style={{ fontSize: 12, color: "#655e70", lineHeight: 1.8 }}>{selectedMood.reflection || "You left this reflection open-ended."}</p>
-            {!!selectedMood.emotions?.length && <div className="tag-list" style={{ marginTop: 12 }}>{selectedMood.emotions.map((emotion) => <span className="tag selected" key={emotion}>{emotion}</span>)}</div>}
-            {selectedJournal.map((entry) => <div key={entry.id} style={{ marginTop: 15, padding: 14, borderRadius: 13, background: "#faf8fd" }}><strong style={{ fontSize: 11 }}>{entry.title}</strong><p style={{ margin: "6px 0 0", color: "#77718a", fontSize: 10, lineHeight: 1.7 }}>{entry.content}</p></div>)}
+          <div className="card-title"><div><h2>{formatDate(selectedDate, { weekday: "long", month: "long", day: "numeric" })}</h2><p>{selectedMoods.length ? `${selectedMoods.length} ${selectedMoods.length === 1 ? "check-in" : "check-ins"} saved for this day.` : "No check-in saved for this day."}</p></div>{selectedMood && <MoodBadge moodId={selectedMood.mood} />}</div>
+          {selectedMoods.length ? <div style={{ marginTop: 18, display: "grid", gap: 14 }}>
+            {selectedMoods.map((entry) => (
+              <div key={entry.id} style={{ padding: 14, borderRadius: 13, background: "#faf8fd" }}>
+                <div className="row-between" style={{ marginBottom: 8 }}>
+                  <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                    <MoodBadge moodId={entry.mood} />
+                    {entry.label && <span className="quote-author">{entry.label}</span>}
+                  </div>
+                  <small className="quote-author">{new Date(entry.created_at).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })} · Intensity {entry.intensity}/5</small>
+                </div>
+                <p style={{ margin: 0, fontSize: 12, color: "#655e70", lineHeight: 1.8 }}>{entry.reflection || "You left this reflection open-ended."}</p>
+                {!!entry.emotions?.length && <div className="tag-list" style={{ marginTop: 10 }}>{entry.emotions.map((emotion) => <span className="tag selected" key={emotion}>{emotion}</span>)}</div>}
+              </div>
+            ))}
+            {selectedJournal.map((entry) => <div key={entry.id} style={{ padding: 14, borderRadius: 13, background: "#f5f1fc" }}><strong style={{ fontSize: 11 }}>{entry.title}</strong><p style={{ margin: "6px 0 0", color: "#77718a", fontSize: 10, lineHeight: 1.7 }}>{entry.content}</p></div>)}
           </div> : <div style={{ marginTop: 15 }}><Link href="/check-in" className="button button-secondary button-small">Check in today <ArrowRight size={13} /></Link></div>}
         </section>
       </>
@@ -947,11 +1116,56 @@ export default function MoodlyWorkspace({ view }) {
     );
   }
 
-  function SettingsView({ profile, user, darkMode, onThemeChange, onSave, onSignOut }) {
+  function SettingsView({ profile, user, darkMode, onThemeChange, onSave, onDeleteAccount, onSignOut }) {
     const [saving, setSaving] = useState(false);
     const [avatarUrl, setAvatarUrl] = useState(profile?.avatar_url || "");
     const [uploading, setUploading] = useState(false);
     const [uploadError, setUploadError] = useState("");
+    const [reminderEnabled, setReminderEnabled] = useState(Boolean(profile?.reminder_enabled));
+    const [reminderTime, setReminderTime] = useState(profile?.reminder_time || "20:00");
+    const [reminderChannel, setReminderChannel] = useState(profile?.reminder_channel || "push");
+    const [verifyMessage, setVerifyMessage] = useState("");
+    const [devVerifyUrl, setDevVerifyUrl] = useState("");
+    const [sendingVerify, setSendingVerify] = useState(false);
+    const [deleting, setDeleting] = useState(false);
+
+    async function resendVerification() {
+      setSendingVerify(true);
+      setVerifyMessage("");
+      setDevVerifyUrl("");
+      try {
+        const result = await requestMoodlyApi("/api/auth/resend-verification", { method: "POST" });
+        setVerifyMessage(result.message);
+        if (result.dev_verify_url) setDevVerifyUrl(result.dev_verify_url);
+      } catch (error) {
+        setVerifyMessage(error.message);
+      } finally {
+        setSendingVerify(false);
+      }
+    }
+
+    async function saveReminderPreferences(event) {
+      event.preventDefault();
+      if (reminderEnabled && reminderChannel !== "email" && typeof window !== "undefined" && "Notification" in window && Notification.permission === "default") {
+        await Notification.requestPermission().catch(() => {});
+      }
+      setSaving(true);
+      await onSave({
+        full_name: profile?.full_name || user?.name || "Friend",
+        avatar_url: avatarUrl || null,
+        reminder_enabled: reminderEnabled,
+        reminder_time: reminderTime,
+        reminder_channel: reminderChannel,
+      });
+      setSaving(false);
+    }
+
+    async function handleDeleteAccount() {
+      if (!window.confirm("Permanently delete your Moodly account and all your check-ins and journal entries? This cannot be undone.")) return;
+      setDeleting(true);
+      await onDeleteAccount();
+      setDeleting(false);
+    }
 
     async function uploadAvatar(event) {
       const input = event.currentTarget;
@@ -1022,16 +1236,50 @@ export default function MoodlyWorkspace({ view }) {
               <h2>Make yourself at home</h2><p>Choose the look that feels kindest on your eyes.</p>
               <div className="setting-row"><div><strong>{darkMode ? "Evening quiet" : "Soft daylight"}</strong><small>Switch between a light and a low-light color theme.</small></div><button className={`switch${darkMode ? " on" : ""}`} role="switch" aria-checked={darkMode} aria-label="Toggle dark theme" onClick={onThemeChange} /></div>
             </section>
+            <section className="card settings-card">
+              <h2><Bell size={16} style={{ verticalAlign: "middle", marginRight: 6 }} />Gentle daily reminders</h2>
+              <p>A soft nudge at the time that suits you best.</p>
+              <form className="form-stack" onSubmit={saveReminderPreferences}>
+                <div className="setting-row">
+                  <div><strong>Enable daily reminder</strong><small>Only reminds you if you haven’t checked in today.</small></div>
+                  <button type="button" className={`switch${reminderEnabled ? " on" : ""}`} role="switch" aria-checked={reminderEnabled} aria-label="Toggle daily reminder" onClick={() => setReminderEnabled((value) => !value)} />
+                </div>
+                <div className="field"><label htmlFor="reminder-time">Preferred time</label><input id="reminder-time" type="time" value={reminderTime} onChange={(event) => setReminderTime(event.target.value)} /></div>
+                <div className="field">
+                  <label htmlFor="reminder-channel">Reminder channel</label>
+                  <select id="reminder-channel" value={reminderChannel} onChange={(event) => setReminderChannel(event.target.value)}>
+                    <option value="push">Browser notification</option>
+                    <option value="email">Email (when mail provider is configured)</option>
+                    <option value="both">Both browser &amp; email</option>
+                  </select>
+                </div>
+                <div><button className="button button-small" disabled={saving}>{saving ? "Saving…" : "Save reminder settings"}<Check size={14} /></button></div>
+              </form>
+            </section>
           </div>
           <aside className="dashboard-column">
             <section className="card settings-card">
               <h2>Your privacy</h2>
               <p>Your account data is stored in your configured PostgreSQL database and accessed through your private Auth.js session.</p>
-              <div className="setting-row"><div><strong>Account mode</strong><small>Signed in with email</small></div><span style={{ fontSize: 17 }}>🔐</span></div>
+              <div className="setting-row">
+                <div><strong>Email verification</strong><small>{profile?.email_verified ? "Your email address is verified." : "Verify your email to help keep your account secure."}</small></div>
+                {profile?.email_verified ? <span className="mood-badge" style={{ background: "#ddf2e5", color: "#47795a" }}>Verified</span> : <button type="button" className="button button-secondary button-small" onClick={resendVerification} disabled={sendingVerify}>{sendingVerify ? "Sending…" : "Send link"}</button>}
+              </div>
+              {verifyMessage && <small style={{ display: "block", marginTop: 8, color: "var(--muted)" }}>{verifyMessage}</small>}
+              {devVerifyUrl && <small style={{ display: "block", marginTop: 6, wordBreak: "break-all" }}>Dev link: <a href={devVerifyUrl} style={{ color: "var(--purple)", fontWeight: 700 }}>{devVerifyUrl}</a></small>}
+              <div className="setting-row">
+                <div><strong>Export your history</strong><small>Download all your mood check-ins and journal notes.</small></div>
+              </div>
+              <div className="button-row">
+                <a className="button button-secondary button-small" href="/api/moodly/export?format=json"><Download size={13} />JSON</a>
+                <a className="button button-secondary button-small" href="/api/moodly/export?format=csv"><Download size={13} />CSV</a>
+              </div>
             </section>
             <section className="card settings-card">
               <h2>Your account</h2><p>Signing out won’t delete your journal notes or check-ins.</p>
-              <button className="button button-secondary button-small" onClick={onSignOut}><LogOut size={14} />Sign out</button>
+              <div className="button-row">
+                <button className="button button-danger button-small" type="button" onClick={handleDeleteAccount} disabled={deleting}><Trash2 size={14} />{deleting ? "Deleting…" : "Delete my account"}</button>
+              </div>
             </section>
             <section className="card settings-card">
               <h2>A small note</h2><p>Moodly is a personal reflection tool, not a medical service or a substitute for professional care.</p>
@@ -1046,6 +1294,7 @@ export default function MoodlyWorkspace({ view }) {
   function AuthPage({ view, remoteConfigured, message, messageKind, onSignIn, onSignUp }) {
     const signUp = view === "sign-up";
     const [submitting, setSubmitting] = useState(false);
+    const [showPassword, setShowPassword] = useState(false);
 
     async function submit(event) {
       event.preventDefault();
@@ -1077,8 +1326,32 @@ export default function MoodlyWorkspace({ view }) {
             <form className="form-stack" onSubmit={submit}>
               {signUp && <div className="field"><label htmlFor="signup-name">Your name</label><input id="signup-name" name="full_name" autoComplete="name" placeholder="How should we call you?" maxLength={70} required /></div>}
               <div className="field"><label htmlFor="auth-email">Email address</label><input id="auth-email" name="email" type="email" autoComplete="email" placeholder="you@example.com" required /></div>
-              <div className="field"><label htmlFor="auth-password">Password</label><input id="auth-password" name="password" type="password" autoComplete={signUp ? "new-password" : "current-password"} minLength={8} placeholder={signUp ? "At least 8 characters" : "Your password"} required /></div>
+              <div className="field">
+                <label htmlFor="auth-password">Password</label>
+                <div className="password-field">
+                  <input
+                    id="auth-password"
+                    name="password"
+                    type={showPassword ? "text" : "password"}
+                    autoComplete={signUp ? "new-password" : "current-password"}
+                    minLength={8}
+                    placeholder={signUp ? "At least 8 characters" : "Your password"}
+                    required
+                  />
+                  <button
+                    type="button"
+                    className="password-toggle"
+                    onClick={() => setShowPassword((visible) => !visible)}
+                    aria-label={showPassword ? "Hide password" : "Show password"}
+                    aria-pressed={showPassword}
+                  >
+                    {showPassword ? <EyeOff size={15} /> : <Eye size={15} />}
+                    <span>{showPassword ? "Hide" : "Show"}</span>
+                  </button>
+                </div>
+              </div>
               <button className="button" disabled={submitting}>{submitting ? "One moment…" : signUp ? "Create my account" : "Sign in"}<ArrowRight size={15} /></button>
+              {!signUp && <div style={{ textAlign: "right" }}><Link href="/forgot-password" style={{ color: "var(--purple)", fontSize: 11, fontWeight: 700 }}>Forgot password?</Link></div>}
             </form>
             <div className="auth-switch">{signUp ? "Already have a little space?" : "New to Moodly?"} <Link href={signUp ? "/sign-in" : "/sign-up"}>{signUp ? "Sign in" : "Create an account"}</Link></div>
             <div className="auth-footer">Your feelings are yours. Always.</div>
@@ -1096,10 +1369,11 @@ export default function MoodlyWorkspace({ view }) {
           {message && <div className={messageKind === "success" ? "success-message" : "error-message"} role="status" style={{ marginBottom: 17 }}>{message}</div>}
           {view === "dashboard" && <views.DashboardView fullName={fullName} moods={moods} journals={sortedJournals} onSaveMood={saveMoodEntry} onMessage={showMessage} />}
           {view === "check-in" && <views.CheckInView existing={todaysMood} onSaveMood={saveMoodEntry} onMessage={showMessage} />}
-          {view === "journal" && <views.JournalView journals={sortedJournals} moods={moods} onSave={saveJournalEntry} onDelete={deleteJournalEntry} onMessage={showMessage} />}
+          {view === "journal" && <views.JournalView journals={sortedJournals} moods={moods} onSave={saveJournalEntry} onDelete={deleteJournalEntry} onTogglePin={togglePinJournal} onMessage={showMessage} />}
           {view === "calendar" && <views.CalendarView moods={moods} journals={journals} />}
           {view === "insights" && <views.InsightsView moods={moods} />}
-          {view === "settings" && <views.SettingsView profile={profile} user={user} darkMode={darkMode} onThemeChange={toggleTheme} onSave={saveProfile} onSignOut={signOut} />}
+          {view === "games" && <GamesView darkMode={darkMode} />}
+          {view === "settings" && <views.SettingsView profile={profile} user={user} darkMode={darkMode} onThemeChange={toggleTheme} onSave={saveProfile} onDeleteAccount={deleteAccount} onSignOut={signOut} />}
         </div>
       </div>
     </main>

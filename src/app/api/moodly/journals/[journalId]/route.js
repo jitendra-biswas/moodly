@@ -31,6 +31,8 @@ export async function PATCH(request, { params }) {
         moodEntryId,
         title: parsed.data.title,
         content: parsed.data.content,
+        tags: [...new Set(parsed.data.tags || [])],
+        isPinned: Boolean(parsed.data.is_pinned),
       },
     });
     if (!updated.count) return jsonError("That journal entry could not be found.", 404);

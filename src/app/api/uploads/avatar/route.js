@@ -26,6 +26,15 @@ export async function POST(request) {
   if (!publicKey) {
     return errorResponse("Image uploads aren’t configured yet.", 503);
   }
+  const rawCdnBase = (process.env.UPLOADCARE_CDN_BASE_URL || "https://ucarecdn.com").trim();
+  let cdnOrigin;
+  try {
+    const cdnUrl = new URL(rawCdnBase.includes("://") ? rawCdnBase : `https://${rawCdnBase}`);
+    if (cdnUrl.protocol !== "https:") throw new Error("HTTPS required");
+    cdnOrigin = cdnUrl.origin;
+  } catch {
+    return errorResponse("Image CDN domain isn’t configured correctly.", 503);
+  }
 
   const requestLength = Number(request.headers.get("content-length") || 0);
   if (requestLength > MAX_FILE_SIZE + 64 * 1024) {
@@ -84,5 +93,5 @@ export async function POST(request) {
     return errorResponse("The image service returned an invalid file reference.", 502);
   }
 
-  return Response.json({ avatar_url: `https://ucarecdn.com/${uploadedFiles.file}/` });
+  return Response.json({ avatar_url: `${cdnOrigin}/${uploadedFiles.file}/` });
 }
